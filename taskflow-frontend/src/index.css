@@ -1,0 +1,59 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import "tailwindcss";
+
+:root {
+  font-family: 'Inter', sans-serif;
+  color: #252A36;
+  background: #F8FAFC;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+
+  --color-primary: #5146A5;
+  --color-primary-hover: #42388E;
+  --color-background: #F8FAFC;
+  --color-surface: #FFFFFF;
+  --color-text: #252A36;
+  --color-muted: #667085;
+  --color-border: #E9EAF0;
+  --color-success: #16A36A;
+  --color-warning: #E69A36;
+  --color-danger: #DC626B;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--color-background);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: #E2DDF8;
+  color: #352B78;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D0D3DC;
+  border-radius: 10px;
+}

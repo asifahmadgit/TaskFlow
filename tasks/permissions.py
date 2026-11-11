@@ -1,8 +1,5 @@
-from enum import member
-from unittest.mock import patch
-
 from rest_framework.permissions import BasePermission, SAFE_METHODS
-from .models import Membership, Workspace, Project
+from .models import Membership
 
 class WorkspaceRolePermission(BasePermission):
     def get_membership(self, user, workspace_id):

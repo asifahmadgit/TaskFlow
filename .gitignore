@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+# Frontend
+taskflow-frontend/node_modules/
+taskflow-frontend/dist/
+taskflow-frontend/.env
+taskflow-frontend/.env.local
 
 # Python
 __pycache__/

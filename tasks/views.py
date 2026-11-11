@@ -1,30 +1,24 @@
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+
+from rest_framework import generics, status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework import status, generics, serializers
-from rest_framework.filters import SearchFilter, OrderingFilter
-
-from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from .models import Task, Workspace, Project, Membership
-from .serializers import TaskSerializer, WorkspaceSerializer, ProjectSerializer, WorkspaceMemberSerializer
+from .serializers import (
+    TaskSerializer,
+    WorkspaceSerializer,
+    ProjectSerializer,
+    WorkspaceMemberSerializer,
+    WorkspaceMemberCreateSerializer,
+)
 from .permissions import ProjectRolePermission, TaskRolePermission
 
-class HealthCheckSerializer(serializers.Serializer):
-    status = serializers.CharField()
-    service = serializers.CharField()
-    message = serializers.CharField()
 
-
-@extend_schema(
-    responses={
-        200: OpenApiResponse(
-            response=HealthCheckSerializer,
-            description="TaskFlow API health status",
-        )
-    }
-)
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def health_check(request):
@@ -38,46 +32,13 @@ def health_check(request):
     )
 
 
+# ---------------- TASKS ----------------
+
 class TaskListCreateView(generics.ListCreateAPIView):
     serializer_class = TaskSerializer
     permission_classes = [TaskRolePermission]
 
-    filter_backends = [
-        DjangoFilterBackend,
-        SearchFilter,
-        OrderingFilter,
-    ]
-
-    # Exact-match filtering
-    filterset_fields = [
-        "status",
-        "priority",
-        "project",
-        "assignee",
-    ]
-
-    # Search task title and description
-    search_fields = [
-        "title",
-        "description",
-    ]
-
-    # Fields users can sort by
-    ordering_fields = [
-        "created_at",
-        "updated_at",
-        "due_date",
-        "priority",
-        "status",
-        "title",
-    ]
-
-    ordering = ["-created_at"]
-
     def get_queryset(self):
-        if getattr(self, "swagger_fake_view", False):
-            return Task.objects.none()
-
         return Task.objects.filter(
             project__workspace__memberships__user=self.request.user
         ).select_related(
@@ -86,9 +47,10 @@ class TaskListCreateView(generics.ListCreateAPIView):
             "created_by",
             "assignee",
         ).distinct()
-    
+
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
+
 
 class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = TaskSerializer
@@ -98,72 +60,229 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
         return Task.objects.filter(
             project__workspace__memberships__user=self.request.user
         ).select_related(
-            'project', 'project__workspace', 'created_by', 'assignee', 
+            "project",
+            "project__workspace",
+            "created_by",
+            "assignee",
         ).distinct()
+
+
+# ---------------- WORKSPACES ----------------
 
 class WorkspaceListCreateView(generics.ListCreateAPIView):
-    serializer_class=WorkspaceSerializer
-    permission_classes=[IsAuthenticated]
-
-    def get_queryset(self):
-        return Workspace.objects.filter(
-            memberships__user=self.request.user
-        ).distinct().order_by('id')
-    
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-class WorkspaceDetailView(generics.RetrieveAPIView):
-    serializer_class=WorkspaceSerializer
-    permission_classes=[IsAuthenticated]
-
-    def get_queryset(self):
-        return Workspace.objects.filter(
-            memberships__user=self.request.user
-        ).distinct()
-
-class ProjectListCreateView(generics.ListCreateAPIView):
-    serializer_class=ProjectSerializer
-    permission_classes=[ProjectRolePermission]
-    
-    def get_queryset(self):
-        return Project.objects.filter(
-            workspace__memberships__user=self.request.user
-        ).select_related(
-            'workspace', 'created_by'
-        ).distinct().order_by('id')
-    
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
-    serializer_class=ProjectSerializer
-    permission_classes=[ProjectRolePermission]
-
-    def get_queryset(self):
-        return Project.objects.filter(
-            workspace__memberships__user=self.request.user
-        ).select_related(
-            'workspace', 'created_by'
-        ).distinct()
-
-
-class WorkspaceMembersView(generics.ListAPIView):
-    serializer_class = WorkspaceMemberSerializer
+    serializer_class = WorkspaceSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        workspace_id = self.kwargs["pk"]
+        return Workspace.objects.filter(
+            memberships__user=self.request.user
+        ).distinct().order_by("id")
 
-        # Only members of this workspace can view its members.
-        is_member = Membership.objects.filter(
-            workspace_id=workspace_id,
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+
+class WorkspaceDetailView(generics.RetrieveAPIView):
+    serializer_class = WorkspaceSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Workspace.objects.filter(
+            memberships__user=self.request.user
+        ).distinct()
+
+
+# ---------------- PROJECTS ----------------
+
+class ProjectListCreateView(generics.ListCreateAPIView):
+    serializer_class = ProjectSerializer
+    permission_classes = [ProjectRolePermission]
+
+    def get_queryset(self):
+        return Project.objects.filter(
+            workspace__memberships__user=self.request.user
+        ).select_related(
+            "workspace",
+            "created_by",
+        ).distinct().order_by("id")
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+
+class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = ProjectSerializer
+    permission_classes = [ProjectRolePermission]
+
+    def get_queryset(self):
+        return Project.objects.filter(
+            workspace__memberships__user=self.request.user
+        ).select_related(
+            "workspace",
+            "created_by",
+        ).distinct()
+
+
+# ---------------- WORKSPACE MEMBERS ----------------
+
+class WorkspaceMembersView(generics.ListCreateAPIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_workspace(self):
+        workspace = get_object_or_404(
+            Workspace,
+            pk=self.kwargs["pk"],
+        )
+
+        requester_membership = Membership.objects.filter(
+            workspace=workspace,
             user=self.request.user,
-        ).exists()
+        ).first()
 
-        if not is_member:
-            return Membership.objects.none()
+        if requester_membership is None:
+            raise PermissionDenied(
+                "You are not a member of this workspace."
+            )
+
+        return workspace, requester_membership
+
+    def get_queryset(self):
+        workspace, _ = self.get_workspace()
 
         return Membership.objects.filter(
-            workspace_id=workspace_id
+            workspace=workspace
         ).select_related("user").order_by("id")
+
+    def get_serializer_class(self):
+        if self.request.method == "POST":
+            return WorkspaceMemberCreateSerializer
+
+        return WorkspaceMemberSerializer
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+
+        workspace, _ = self.get_workspace()
+        context["workspace"] = workspace
+
+        return context
+
+    def perform_create(self, serializer):
+        workspace, requester_membership = self.get_workspace()
+
+        if requester_membership.role not in (
+            Membership.Role.OWNER,
+            Membership.Role.MANAGER,
+        ):
+            raise PermissionDenied(
+                "Only owners and managers can add workspace members."
+            )
+
+        requested_role = serializer.validated_data["role"]
+
+        if (
+            requester_membership.role == Membership.Role.MANAGER
+            and requested_role != Membership.Role.MEMBER
+        ):
+            raise PermissionDenied(
+                "Managers can only add members with the MEMBER role."
+            )
+
+        serializer.save(workspace=workspace)
+
+
+class WorkspaceMemberDetailView(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = WorkspaceMemberSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+
+    def get_workspace_and_requester(self):
+        workspace = get_object_or_404(
+            Workspace,
+            pk=self.kwargs["pk"],
+        )
+
+        requester_membership = Membership.objects.filter(
+            workspace=workspace,
+            user=self.request.user,
+        ).first()
+
+        if requester_membership is None:
+            raise PermissionDenied(
+                "You are not a member of this workspace."
+            )
+
+        return workspace, requester_membership
+
+    def get_queryset(self):
+        workspace, _ = self.get_workspace_and_requester()
+
+        return Membership.objects.filter(
+            workspace=workspace
+        ).select_related("user")
+
+    def get_object(self):
+        return get_object_or_404(
+            self.get_queryset(),
+            pk=self.kwargs["member_id"],
+        )
+
+    def patch(self, request, *args, **kwargs):
+        workspace, requester = self.get_workspace_and_requester()
+
+        if requester.role != Membership.Role.OWNER:
+            raise PermissionDenied(
+                "Only the workspace owner can change member roles."
+            )
+
+        member = self.get_object()
+
+        if member.role == Membership.Role.OWNER:
+            raise PermissionDenied(
+                "The owner's role cannot be changed here."
+            )
+
+        new_role = request.data.get("role")
+
+        if new_role not in (
+            Membership.Role.MANAGER,
+            Membership.Role.MEMBER,
+        ):
+            return Response(
+                {"role": "Choose MANAGER or MEMBER."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        member.role = new_role
+        member.save(update_fields=["role"])
+
+        return Response(
+            WorkspaceMemberSerializer(member).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, *args, **kwargs):
+        workspace, requester = self.get_workspace_and_requester()
+        member = self.get_object()
+
+        if member.role == Membership.Role.OWNER:
+            raise PermissionDenied(
+                "A workspace owner cannot be removed through this endpoint."
+            )
+
+        if requester.role == Membership.Role.MANAGER:
+            if member.role != Membership.Role.MEMBER:
+                raise PermissionDenied(
+                    "Managers can only remove regular members."
+                )
+        elif requester.role != Membership.Role.OWNER:
+            raise PermissionDenied(
+                "Only owners and managers can remove workspace members."
+            )
+
+        member.delete()
+
+        return Response(
+            {"detail": "Workspace member removed successfully."},
+            status=status.HTTP_200_OK,
+        )

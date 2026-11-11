@@ -876,3 +876,61 @@ class TaskFlowAPITests(TaskFlowDatabaseTests):
                 status.HTTP_403_FORBIDDEN,
             ],
         )
+
+
+    def test_manager_can_create_project(self):
+        Membership.objects.create(
+            workspace=self.workspace_a,
+            user=self.bob,
+            role=Membership.Role.MANAGER,
+        )
+
+        self.client.force_authenticate(user=self.bob)
+
+        response = self.client.post(
+            "/api/projects/",
+            {
+                "workspace": self.workspace_a.id,
+                "name": "Manager Created Project",
+                "description": "Created by a workspace manager.",
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+            response.data,
+        )
+
+        project = Project.objects.get(
+            name="Manager Created Project"
+        )
+        self.assertEqual(project.workspace, self.workspace_a)
+        self.assertEqual(project.created_by, self.bob)
+
+
+    def test_member_can_update_task(self):
+        task = Task.objects.create(
+            project=self.project_a,
+            title="Original member task",
+            created_by=self.alice,
+        )
+
+        self.client.force_authenticate(user=self.charlie)
+
+        response = self.client.patch(
+            f"/api/tasks/{task.id}/",
+            {"title": "Updated by member"},
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+            response.data,
+        )
+
+        task.refresh_from_db()
+        self.assertEqual(task.title, "Updated by member")
+        self.assertEqual(task.created_by, self.alice)

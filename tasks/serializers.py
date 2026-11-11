@@ -1,6 +1,7 @@
 from django.db import transaction
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
+from django.db.models import Q
 
 from .models import Project, Membership, Task, Workspace
 
@@ -192,3 +193,60 @@ class WorkspaceMemberSerializer(serializers.ModelSerializer):
             "role",
             "joined_at",
         ]
+
+class WorkspaceMemberSerializer(serializers.ModelSerializer):
+    user_id = serializers.IntegerField(source="user.id", read_only=True)
+    username = serializers.CharField(source="user.username", read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+
+    class Meta:
+        model = Membership
+        fields = [
+            "id",
+            "user_id",
+            "username",
+            "email",
+            "role",
+            "joined_at",
+        ]
+
+
+class WorkspaceMemberCreateSerializer(serializers.Serializer):
+    identifier = serializers.CharField(max_length=254)
+    role = serializers.ChoiceField(
+        choices=[
+            (Membership.Role.MEMBER, "Member"),
+            (Membership.Role.MANAGER, "Manager"),
+        ],
+        default=Membership.Role.MEMBER,
+    )
+
+    def validate(self, attrs):
+        identifier = attrs["identifier"].strip()
+
+        user = User.objects.filter(
+            Q(username__iexact=identifier) |
+            Q(email__iexact=identifier)
+        ).first()
+
+        if user is None:
+            raise serializers.ValidationError({
+                "identifier": "No registered user found with this username or email."
+            })
+
+        workspace = self.context["workspace"]
+
+        if Membership.objects.filter(
+            workspace=workspace,
+            user=user,
+        ).exists():
+            raise serializers.ValidationError({
+                "identifier": "This user is already a member of this workspace."
+            })
+
+        attrs["user"] = user
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop("identifier", None)
+        return Membership.objects.create(**validated_data)
