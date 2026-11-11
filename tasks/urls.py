@@ -1,9 +1,13 @@
 from django.urls import path
 from .views import (
-    ProjectDetailView, ProjectListCreateView, 
-    TaskListCreateView, WorkspaceListCreateView, 
+    ProjectDetailView,
+    ProjectListCreateView,
+    TaskListCreateView,
+    WorkspaceListCreateView,
+    WorkspaceMembersView,
     health_check,
-    TaskDetailView, WorkspaceDetailView
+    TaskDetailView,
+    WorkspaceDetailView,
 )
 from rest_framework_simplejwt.views import (
     TokenObtainPairView,
@@ -30,4 +34,9 @@ urlpatterns = [
          name="token-refresh"),
     path("token/verify/", TokenVerifyView.as_view(), 
          name="token-verify"),
+    path(
+    "workspaces/<int:pk>/members/",
+    WorkspaceMembersView.as_view(),
+    name="workspace-members",
+),
 ]

@@ -7,8 +7,8 @@ from rest_framework.filters import SearchFilter, OrderingFilter
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
-from .models import Task, Workspace, Project
-from .serializers import TaskSerializer, WorkspaceSerializer, ProjectSerializer
+from .models import Task, Workspace, Project, Membership
+from .serializers import TaskSerializer, WorkspaceSerializer, ProjectSerializer, WorkspaceMemberSerializer
 from .permissions import ProjectRolePermission, TaskRolePermission
 
 class HealthCheckSerializer(serializers.Serializer):
@@ -85,7 +85,7 @@ class TaskListCreateView(generics.ListCreateAPIView):
             "project__workspace",
             "created_by",
             "assignee",
-        ).distinct().order_by("-created_at")
+        ).distinct()
     
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
@@ -147,3 +147,23 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
             'workspace', 'created_by'
         ).distinct()
 
+
+class WorkspaceMembersView(generics.ListAPIView):
+    serializer_class = WorkspaceMemberSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        workspace_id = self.kwargs["pk"]
+
+        # Only members of this workspace can view its members.
+        is_member = Membership.objects.filter(
+            workspace_id=workspace_id,
+            user=self.request.user,
+        ).exists()
+
+        if not is_member:
+            return Membership.objects.none()
+
+        return Membership.objects.filter(
+            workspace_id=workspace_id
+        ).select_related("user").order_by("id")
