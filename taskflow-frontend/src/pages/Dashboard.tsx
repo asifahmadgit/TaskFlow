@@ -9,6 +9,7 @@ import {
   Activity,
   Bell,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronDown,
   CircleHelp,
@@ -16,6 +17,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   ListTodo,
+  Loader2,
   LogOut,
   Menu,
   Plus,
@@ -34,8 +36,9 @@ import type { Workspace } from "../api/workspaces";
 import { getProjects } from "../api/projects";
 import type { Project } from "../api/projects";
 
-import { getTasks } from "../api/tasks";
-import type { Task } from "../api/tasks";
+import { getTasks, updateTask } from "../api/tasks";
+import type { Task, TaskStatus } from "../api/tasks";
+import { CreateTaskModal } from "../components/CreateTaskModal";
 
 export function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -53,12 +56,83 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
 
+  // Stage 2: Task Modal and Status Update States
+  const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
+  const [updatingTaskIds, setUpdatingTaskIds] = useState<Set<number>>(new Set());
+  const [taskActionError, setTaskActionError] = useState<string | null>(null);
+
   const { logout } = useAuth();
   const navigate = useNavigate();
 
   function handleLogout() {
     logout();
     navigate("/login", { replace: true });
+  }
+
+  // Refresh tasks from server to keep stats and lists synchronized
+  async function refreshTasks() {
+    try {
+      const taskData = await getTasks();
+      setTasks(taskData);
+    } catch (error) {
+      console.error("Failed to refresh tasks:", error);
+    }
+  }
+
+  function handleTaskCreated(newTask: Task) {
+    setTasks((prev) => [newTask, ...prev.filter((t) => t.id !== newTask.id)]);
+    refreshTasks();
+  }
+
+  async function handleAdvanceStatus(task: Task) {
+    if (updatingTaskIds.has(task.id)) return;
+
+    const currentUpper = (task.status || "TODO").toUpperCase();
+    let nextStatus: TaskStatus = "TODO";
+    if (currentUpper.includes("TODO")) {
+      nextStatus = "IN PROGRESS";
+    } else if (currentUpper.includes("PROGRESS")) {
+      nextStatus = "DONE";
+    } else {
+      nextStatus = "TODO";
+    }
+
+    setUpdatingTaskIds((prev) => new Set(prev).add(task.id));
+    setTaskActionError(null);
+
+    // Optimistically update UI
+    const previousTasks = [...tasks];
+    setTasks((prev) =>
+      prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t))
+    );
+
+    try {
+      const updatedTask = await updateTask(task.id, { status: nextStatus });
+      setTasks((prev) =>
+        prev.map((t) => (t.id === task.id ? updatedTask : t))
+      );
+    } catch (err: unknown) {
+      console.error("Failed to update task status:", err);
+      // Rollback on failure
+      setTasks(previousTasks);
+
+      const axiosError = err as {
+        response?: { status?: number; data?: Record<string, unknown> | string };
+        message?: string;
+      };
+
+      if (axiosError.response?.status === 403) {
+        setTaskActionError("You do not have permission to modify this task.");
+      } else {
+        setTaskActionError("Failed to update task status. Change was reverted.");
+      }
+    } finally {
+      setUpdatingTaskIds((prev) => {
+        const next = new Set(prev);
+        next.delete(task.id);
+        return next;
+      });
+    }
   }
 
   // Load workspace, project and task data
@@ -132,6 +206,11 @@ export function Dashboard() {
 }, [selectedWorkspaceId]);
 
   
+
+  // Current workspace details
+  const currentWorkspace = workspaces.find(
+    (workspace) => workspace.id === selectedWorkspaceId
+  );
 
   // Filter projects by selected workspace
   const visibleProjects = projects.filter(
@@ -516,11 +595,11 @@ export function Dashboard() {
             </div>
 
             <button
-              onClick={() => setActiveNav("My Tasks")}
+              onClick={() => setIsCreateTaskOpen(true)}
               className="flex items-center justify-center gap-2
               rounded-lg bg-[#5146A5] px-5 py-3 text-sm
               font-semibold text-white shadow-sm
-              transition hover:bg-[#42388E]"
+              transition hover:bg-[#42388E] cursor-pointer"
             >
               <Plus size={18} />
               Create task
@@ -676,7 +755,7 @@ export function Dashboard() {
                 <div>
                   <h2 className="font-bold">Upcoming tasks</h2>
                   <p className="mt-1 text-xs text-[#667085]">
-                    Your next tasks and priorities.
+                    Your next tasks and priorities. Click status circle to advance (To Do → In Progress → Done).
                   </p>
                 </div>
 
@@ -688,11 +767,29 @@ export function Dashboard() {
                 </button>
               </div>
 
+              {taskActionError && (
+                <div className="bg-[#FCEBED] border-b border-[#F6D0D3] px-5 py-2.5 text-xs text-[#C94F5A] flex items-center justify-between">
+                  <span>{taskActionError}</span>
+                  <button
+                    onClick={() => setTaskActionError(null)}
+                    className="text-[#C94F5A] hover:text-[#9F323D] font-bold"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
               <div className="divide-y divide-[#E9EAF0]">
                 {visibleTasks.map((task) => {
                   const project = visibleProjects.find(
                     (item) => item.id === task.project
                   );
+
+                  const isUpdating = updatingTaskIds.has(task.id);
+                  const statusUpper = (task.status || "").toUpperCase();
+                  const isDone =
+                    statusUpper.includes("DONE") || statusUpper.includes("COMPLETE");
+                  const isInProgress = statusUpper.includes("PROGRESS");
 
                   return (
                     <div
@@ -702,13 +799,40 @@ export function Dashboard() {
                       sm:items-center"
                     >
                       <div className="flex items-start gap-3">
-                        <div
-                          className="mt-1 h-4 w-4 rounded-full
-                          border-2 border-[#D0D5DD]"
-                        />
+                        <button
+                          type="button"
+                          onClick={() => handleAdvanceStatus(task)}
+                          disabled={isUpdating}
+                          title={`Status: ${task.status}. Click to advance (${
+                            isDone
+                              ? "Reset to To Do"
+                              : isInProgress
+                                ? "Mark as Done"
+                                : "Move to In Progress"
+                          }).`}
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all ${
+                            isDone
+                              ? "border-[#16A36A] bg-[#16A36A] text-white hover:bg-[#138a59]"
+                              : isInProgress
+                                ? "border-[#2878C8] bg-[#E9F1FB] text-[#2878C8] hover:border-[#1e5fa0]"
+                                : "border-2 border-[#D0D5DD] hover:border-[#5146A5] bg-transparent"
+                          } ${isUpdating ? "cursor-wait opacity-60" : "cursor-pointer"}`}
+                        >
+                          {isUpdating ? (
+                            <Loader2 size={11} className="animate-spin text-[#5146A5]" />
+                          ) : isDone ? (
+                            <Check size={11} className="stroke-[3]" />
+                          ) : isInProgress ? (
+                            <div className="h-1.5 w-1.5 rounded-full bg-[#2878C8]" />
+                          ) : null}
+                        </button>
 
                         <div>
-                          <p className="text-sm font-semibold">
+                          <p
+                            className={`text-sm font-semibold transition-colors ${
+                              isDone ? "text-[#98A2B3] line-through" : "text-[#252A36]"
+                            }`}
+                          >
                             {task.title}
                           </p>
 
@@ -718,12 +842,25 @@ export function Dashboard() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 sm:justify-end">
+                      <div className="flex items-center gap-2.5 sm:justify-end">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                            isDone
+                              ? "bg-[#E7F5EF] text-[#16835A]"
+                              : isInProgress
+                                ? "bg-[#E9F1FB] text-[#2878C8]"
+                                : "bg-[#F1F3F9] text-[#667085]"
+                          }`}
+                        >
+                          {task.status}
+                        </span>
+
                         <span
                           className={`rounded-md px-2.5 py-1 text-[11px]
                           font-semibold
                           ${
-                            task.priority.toLowerCase() === "high"
+                            task.priority.toLowerCase() === "high" ||
+                            task.priority.toLowerCase() === "urgent"
                               ? "bg-[#FCEBED] text-[#C94F5A]"
                               : task.priority.toLowerCase() === "medium"
                                 ? "bg-[#FFF4E5] text-[#B7791F]"
@@ -755,9 +892,18 @@ export function Dashboard() {
                 })}
 
                 {!loading && visibleTasks.length === 0 && !apiError && (
-                  <p className="p-5 text-sm text-[#667085]">
-                    No tasks found. You're all caught up!
-                  </p>
+                  <div className="p-8 text-center space-y-3">
+                    <p className="text-sm text-[#667085]">
+                      No tasks found in this workspace.
+                    </p>
+                    <button
+                      onClick={() => setIsCreateTaskOpen(true)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5146A5] hover:text-[#42388E]"
+                    >
+                      <Plus size={15} />
+                      Create first task
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -834,6 +980,15 @@ export function Dashboard() {
           </footer>
         </main>
       </div>
+
+      <CreateTaskModal
+        isOpen={isCreateTaskOpen}
+        onClose={() => setIsCreateTaskOpen(false)}
+        onTaskCreated={handleTaskCreated}
+        projects={visibleProjects}
+        members={members}
+        workspaceName={currentWorkspace?.name}
+      />
     </div>
   );
 }
