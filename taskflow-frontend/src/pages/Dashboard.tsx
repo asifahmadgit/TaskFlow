@@ -11,7 +11,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  ChevronDown,
+  ChevronsUpDown,
   CircleHelp,
   Clock3,
   FolderKanban,
@@ -45,6 +45,7 @@ import { ProjectsView } from "../components/projects/ProjectsView";
 import { MembersView } from "../components/members/MembersView";
 import { ProfileView } from "../components/profile/ProfileView";
 import { CreateProjectModal } from "../components/CreateProjectModal";
+import { CreateWorkspaceModal } from "../components/CreateWorkspaceModal";
 import { InviteMemberModal } from "../components/InviteMemberModal";
 import { getCurrentUserId } from "../api/auth";
 
@@ -64,6 +65,10 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
 
+  // Workspace popover switcher state
+  const [workspacePopoverOpen, setWorkspacePopoverOpen] = useState(false);
+  const workspaceSwitcherRef = useRef<HTMLDivElement>(null);
+
   // Global search state
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -76,6 +81,7 @@ export function Dashboard() {
   // Task, Project & Member Modal States
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
+  const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [isInviteMemberOpen, setIsInviteMemberOpen] = useState(false);
   const [preselectedProjectId, setPreselectedProjectId] = useState<number | "">("");
   const [updatingTaskIds, setUpdatingTaskIds] = useState<Set<number>>(new Set());
@@ -119,6 +125,7 @@ export function Dashboard() {
         }
       } else if (e.key === "Escape") {
         setIsSearchOpen(false);
+        setWorkspacePopoverOpen(false);
         searchInputRef.current?.blur();
       }
     }
@@ -129,6 +136,12 @@ export function Dashboard() {
         !searchContainerRef.current.contains(e.target as Node)
       ) {
         setIsSearchOpen(false);
+      }
+      if (
+        workspaceSwitcherRef.current &&
+        !workspaceSwitcherRef.current.contains(e.target as Node)
+      ) {
+        setWorkspacePopoverOpen(false);
       }
     }
 
@@ -177,6 +190,14 @@ export function Dashboard() {
   function handleProjectCreated(newProject: Project) {
     setProjects((prev) => [newProject, ...prev]);
     refreshProjects();
+  }
+
+  function handleWorkspaceCreated(newWorkspace: Workspace) {
+    setWorkspaces((prev) => {
+      const exists = prev.some((w) => w.id === newWorkspace.id);
+      return exists ? prev : [...prev, newWorkspace];
+    });
+    setSelectedWorkspaceId(newWorkspace.id);
   }
 
   function handleProjectDeleted(deletedProjectId: number) {
@@ -515,53 +536,128 @@ export function Dashboard() {
           </button>
         </div>
 
-        {/* Workspace selector */}
-        <div className="px-4 py-5">
-          <div
-            className="flex w-full items-center justify-between
-            rounded-xl border border-[#E9EAF0] p-3
-            transition hover:bg-[#F8FAFC]"
+        {/* Workspace selector with modern Linear/Notion-inspired popover */}
+        <div ref={workspaceSwitcherRef} className="relative px-4 py-4">
+          <button
+            type="button"
+            onClick={() => setWorkspacePopoverOpen((prev) => !prev)}
+            className="group flex w-full items-center justify-between
+            rounded-xl border border-[#E9EAF0] p-2.5 bg-white text-left
+            transition-all duration-150 hover:bg-[#F8FAFC] hover:border-[#D0D5DD]
+            focus:outline-none focus:ring-2 focus:ring-[#5146A5]/20 cursor-pointer shadow-xs"
           >
             <div className="flex min-w-0 items-center gap-3">
               <div
                 className="flex h-9 w-9 shrink-0 items-center justify-center
-                rounded-lg bg-[#EEEAFB] font-semibold text-[#5146A5]"
+                rounded-lg bg-[#EEEAFB] font-bold text-xs text-[#5146A5]
+                transition-transform duration-150 group-hover:scale-105"
               >
-                T
+                {currentWorkspace?.name
+                  ? currentWorkspace.name.slice(0, 2).toUpperCase()
+                  : "W"}
               </div>
 
-              <div className="min-w-0 text-left">
-                <p className="text-xs text-[#98A2B3]">
-                  Current workspace
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#98A2B3]">
+                  Workspace
                 </p>
-
-                <select
-                  value={selectedWorkspaceId}
-                  onChange={(e) =>
-                    setSelectedWorkspaceId(
-                      e.target.value ? Number(e.target.value) : ""
-                    )
-                  }
-                  disabled={workspaces.length === 0}
-                  className="mt-1 w-full max-w-[145px] truncate
-                  bg-transparent text-sm font-semibold outline-none
-                  cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {workspaces.length === 0 ? (
-                    <option value="">No workspace</option>
-                  ) : (
-                    workspaces.map((workspace) => (
-                      <option key={workspace.id} value={workspace.id}>
-                        {workspace.name}
-                      </option>
-                    ))
-                  )}
-                </select>
+                <p className="truncate text-sm font-semibold text-[#252A36]">
+                  {currentWorkspace?.name || "Select workspace"}
+                </p>
               </div>
             </div>
 
-            <ChevronDown size={16} className="shrink-0 text-[#667085]" />
-          </div>
+            <ChevronsUpDown
+              size={15}
+              className={`shrink-0 text-[#98A2B3] transition-transform duration-150 ${
+                workspacePopoverOpen ? "text-[#5146A5]" : "group-hover:text-[#667085]"
+              }`}
+            />
+          </button>
+
+          {/* Popover Menu */}
+          {workspacePopoverOpen && (
+            <div
+              className="absolute left-4 right-4 top-[calc(100%-6px)] z-50
+              rounded-xl border border-[#E9EAF0] bg-white p-1.5 shadow-xl shadow-black/8
+              transition-all duration-150"
+            >
+              <div className="px-2.5 py-1.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#98A2B3]">
+                  Workspaces
+                </p>
+              </div>
+
+              <div className="max-h-[220px] overflow-y-auto space-y-0.5">
+                {workspaces.length === 0 ? (
+                  <p className="px-2.5 py-2 text-xs text-[#98A2B3]">
+                    No workspaces found
+                  </p>
+                ) : (
+                  workspaces.map((workspace) => {
+                    const isSelected = workspace.id === selectedWorkspaceId;
+                    const initials = workspace.name.slice(0, 2).toUpperCase();
+
+                    return (
+                      <button
+                        key={workspace.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedWorkspaceId(workspace.id);
+                          setWorkspacePopoverOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors duration-100 cursor-pointer ${
+                          isSelected
+                            ? "bg-[#F0EEFA] text-[#5146A5]"
+                            : "text-[#252A36] hover:bg-[#F8FAFC]"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-bold ${
+                              isSelected
+                                ? "bg-[#5146A5] text-white"
+                                : "bg-[#EEEAFB] text-[#5146A5]"
+                            }`}
+                          >
+                            {initials}
+                          </div>
+                          <span className="truncate text-xs font-semibold">
+                            {workspace.name}
+                          </span>
+                        </div>
+
+                        {isSelected && (
+                          <Check
+                            size={14}
+                            className="shrink-0 text-[#5146A5] stroke-[2.5]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Divider */}
+              <div className="my-1 border-t border-[#E9EAF0]" />
+
+              {/* Create new workspace action */}
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspacePopoverOpen(false);
+                  setIsCreateWorkspaceOpen(true);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-[#5146A5] transition-colors duration-100 hover:bg-[#F0EEFA] cursor-pointer"
+              >
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-dashed border-[#5146A5]/40 bg-[#F8FAFC] text-[#5146A5]">
+                  <Plus size={13} />
+                </div>
+                <span>Create new workspace</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Navigation */}
@@ -1348,6 +1444,12 @@ export function Dashboard() {
         onProjectCreated={handleProjectCreated}
         workspaceId={selectedWorkspaceId}
         workspaceName={currentWorkspace?.name}
+      />
+
+      <CreateWorkspaceModal
+        isOpen={isCreateWorkspaceOpen}
+        onClose={() => setIsCreateWorkspaceOpen(false)}
+        onWorkspaceCreated={handleWorkspaceCreated}
       />
 
       <InviteMemberModal
