@@ -41,7 +41,9 @@ import type { Task, TaskStatus } from "../api/tasks";
 import { CreateTaskModal } from "../components/CreateTaskModal";
 import { TasksView } from "../components/tasks/TasksView";
 import { ProjectsView } from "../components/projects/ProjectsView";
+import { MembersView } from "../components/members/MembersView";
 import { CreateProjectModal } from "../components/CreateProjectModal";
+import { InviteMemberModal } from "../components/InviteMemberModal";
 import { getCurrentUserId } from "../api/auth";
 
 export function Dashboard() {
@@ -60,9 +62,10 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  // Task & Project Modal States
+  // Task, Project & Member Modal States
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
+  const [isInviteMemberOpen, setIsInviteMemberOpen] = useState(false);
   const [preselectedProjectId, setPreselectedProjectId] = useState<number | "">("");
   const [updatingTaskIds, setUpdatingTaskIds] = useState<Set<number>>(new Set());
   const [taskActionError, setTaskActionError] = useState<string | null>(null);
@@ -98,6 +101,16 @@ export function Dashboard() {
     }
   }
 
+  async function refreshMembers() {
+    if (!selectedWorkspaceId) return;
+    try {
+      const data = await getWorkspaceMembers(selectedWorkspaceId as number);
+      setMembers(data);
+    } catch (error) {
+      console.error("Failed to refresh members:", error);
+    }
+  }
+
   function handleTaskCreated(newTask: Task) {
     setTasks((prev) => [newTask, ...prev.filter((t) => t.id !== newTask.id)]);
     refreshTasks();
@@ -114,6 +127,11 @@ export function Dashboard() {
     setTasks((prev) => prev.filter((t) => t.project !== deletedProjectId));
     refreshProjects();
     refreshTasks();
+  }
+
+  function handleMemberAdded(newMember: WorkspaceMember) {
+    setMembers((prev) => [...prev, newMember]);
+    refreshMembers();
   }
 
   function handleTaskUpdated(updatedTask: Task) {
@@ -647,6 +665,17 @@ export function Dashboard() {
               onProjectDeleted={handleProjectDeleted}
               onTaskUpdated={handleTaskUpdated}
             />
+          ) : activeNav === "Members" ? (
+            <MembersView
+              members={members}
+              currentUserId={currentUserId}
+              currentUserRole={currentUserRole}
+              workspaceId={selectedWorkspaceId}
+              workspaceName={currentWorkspace?.name}
+              membersLoading={membersLoading}
+              onOpenAddMember={() => setIsInviteMemberOpen(true)}
+              onMembersChanged={refreshMembers}
+            />
           ) : (
             <>
               {/* Welcome section */}
@@ -1079,6 +1108,15 @@ export function Dashboard() {
         onProjectCreated={handleProjectCreated}
         workspaceId={selectedWorkspaceId}
         workspaceName={currentWorkspace?.name}
+      />
+
+      <InviteMemberModal
+        isOpen={isInviteMemberOpen}
+        onClose={() => setIsInviteMemberOpen(false)}
+        onMemberAdded={handleMemberAdded}
+        workspaceId={selectedWorkspaceId}
+        workspaceName={currentWorkspace?.name}
+        currentUserRole={currentUserRole}
       />
     </div>
   );

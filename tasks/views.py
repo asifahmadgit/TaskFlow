@@ -188,7 +188,19 @@ class WorkspaceMembersView(generics.ListCreateAPIView):
                 "Managers can only add members with the MEMBER role."
             )
 
-        serializer.save(workspace=workspace)
+        return serializer.save(workspace=workspace)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        membership = self.perform_create(serializer)
+        response_serializer = WorkspaceMemberSerializer(membership)
+        headers = self.get_success_headers(response_serializer.data)
+        return Response(
+            response_serializer.data,
+            status=status.HTTP_201_CREATED,
+            headers=headers,
+        )
 
 
 class WorkspaceMemberDetailView(generics.RetrieveUpdateDestroyAPIView):
