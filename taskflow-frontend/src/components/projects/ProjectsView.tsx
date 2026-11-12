@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   CalendarDays,
   Check,
@@ -26,6 +26,7 @@ interface ProjectsViewProps {
   tasks: Task[];
   members: WorkspaceMember[];
   userRole?: WorkspaceRole | null;
+  workspaceId?: number | "";
   workspaceName?: string;
   onOpenCreateProject: () => void;
   onOpenCreateTask: (projectId?: number) => void;
@@ -38,6 +39,7 @@ export function ProjectsView({
   tasks,
   members,
   userRole,
+  workspaceId,
   workspaceName,
   onOpenCreateProject,
   onOpenCreateTask,
@@ -46,6 +48,12 @@ export function ProjectsView({
 }: ProjectsViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+
+  // Reset selected project when workspace changes or project no longer exists
+  useEffect(() => {
+    setSelectedProjectId(null);
+    setSearchQuery("");
+  }, [workspaceId]);
 
   // In-flight actions
   const [deletingProjectId, setDeletingProjectId] = useState<number | null>(null);

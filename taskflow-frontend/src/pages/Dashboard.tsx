@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { getWorkspaceMembers } from "../api/members";
@@ -23,6 +23,7 @@ import {
   Plus,
   Search,
   Settings,
+  User as UserIcon,
   Users,
   Workflow,
   X,
@@ -42,6 +43,7 @@ import { CreateTaskModal } from "../components/CreateTaskModal";
 import { TasksView } from "../components/tasks/TasksView";
 import { ProjectsView } from "../components/projects/ProjectsView";
 import { MembersView } from "../components/members/MembersView";
+import { ProfileView } from "../components/profile/ProfileView";
 import { CreateProjectModal } from "../components/CreateProjectModal";
 import { InviteMemberModal } from "../components/InviteMemberModal";
 import { getCurrentUserId } from "../api/auth";
@@ -62,6 +64,15 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
 
+  // Global search state
+  const [globalSearchQuery, setGlobalSearchQuery] = useState("");
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+
+  // Workspace change tracking ref to prevent stale response overwrite
+  const workspaceChangeSeq = useRef(0);
+
   // Task, Project & Member Modal States
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
@@ -73,6 +84,16 @@ export function Dashboard() {
   const currentUserId = getCurrentUserId();
   const currentUserMember = members.find((m) => m.user_id === currentUserId);
   const currentUserRole = currentUserMember?.role ?? null;
+  const currentUserName = currentUserMember?.username || "Authenticated User";
+  const userInitials = (currentUserMember?.username || "U").slice(0, 2).toUpperCase();
+  const userRoleLabel =
+    currentUserRole === "OWNER"
+      ? "Workspace Owner"
+      : currentUserRole === "MANAGER"
+        ? "Workspace Manager"
+        : currentUserRole === "MEMBER"
+          ? "Workspace Member"
+          : "Workspace Member";
 
   const { logout } = useAuth();
   const navigate = useNavigate();
@@ -81,6 +102,43 @@ export function Dashboard() {
     logout();
     navigate("/login", { replace: true });
   }
+
+  // Global search keyboard shortcuts: '/' to focus, 'Escape' to blur/close
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const isInput =
+          target?.tagName === "INPUT" ||
+          target?.tagName === "TEXTAREA" ||
+          target?.isContentEditable;
+        if (!isInput) {
+          e.preventDefault();
+          searchInputRef.current?.focus();
+          setIsSearchOpen(true);
+        }
+      } else if (e.key === "Escape") {
+        setIsSearchOpen(false);
+        searchInputRef.current?.blur();
+      }
+    }
+
+    function handleClickOutside(e: MouseEvent) {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setIsSearchOpen(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
 
   // Refresh tasks from server to keep stats and lists synchronized
   async function refreshTasks() {
@@ -229,43 +287,52 @@ export function Dashboard() {
     loadDashboard();
   }, []);
   useEffect(() => {
-  if (!selectedWorkspaceId) {
+    if (!selectedWorkspaceId) {
+      setMembers([]);
+      return;
+    }
+
+    const seq = ++workspaceChangeSeq.current;
+    let cancelled = false;
+
+    // Clear previous workspace members and reset search query immediately
     setMembers([]);
-    return;
-  }
+    setGlobalSearchQuery("");
+    setIsSearchOpen(false);
 
-  let cancelled = false;
+    async function loadWorkspaceData() {
+      try {
+        setMembersLoading(true);
 
-  async function loadMembers() {
-    try {
-      setMembersLoading(true);
+        const [memberData, projectData, taskData] = await Promise.all([
+          getWorkspaceMembers(selectedWorkspaceId as number),
+          getProjects(),
+          getTasks(),
+        ]);
 
-      const data = await getWorkspaceMembers(
-        selectedWorkspaceId as number
-      );
-
-      if (!cancelled) {
-        setMembers(data);
-      }
-    } catch (error) {
-      console.error("Failed to load workspace members:", error);
-
-      if (!cancelled) {
-        setMembers([]);
-      }
-    } finally {
-      if (!cancelled) {
-        setMembersLoading(false);
+        if (!cancelled && seq === workspaceChangeSeq.current) {
+          setMembers(memberData);
+          setProjects(projectData);
+          setTasks(taskData);
+        }
+      } catch (error) {
+        console.error("Failed to load workspace data:", error);
+        if (!cancelled && seq === workspaceChangeSeq.current) {
+          setMembers([]);
+        }
+      } finally {
+        if (!cancelled && seq === workspaceChangeSeq.current) {
+          setMembersLoading(false);
+        }
       }
     }
-  }
 
-  loadMembers();
+    loadWorkspaceData();
 
-  return () => {
-    cancelled = true;
-  };
-}, [selectedWorkspaceId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedWorkspaceId]);
 
   
 
@@ -288,6 +355,31 @@ export function Dashboard() {
   const visibleTasks = tasks.filter(
     (task) => visibleProjectIds.has(task.project)
   );
+
+  // Global search matching against active workspace tasks and projects only
+  const searchFilteredTasks = useMemo(() => {
+    if (!globalSearchQuery.trim()) return [];
+    const q = globalSearchQuery.toLowerCase().trim();
+    return visibleTasks
+      .filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          (t.description || "").toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+  }, [visibleTasks, globalSearchQuery]);
+
+  const searchFilteredProjects = useMemo(() => {
+    if (!globalSearchQuery.trim()) return [];
+    const q = globalSearchQuery.toLowerCase().trim();
+    return visibleProjects
+      .filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          (p.description || "").toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+  }, [visibleProjects, globalSearchQuery]);
 
   // Task statistics
   const completedTasks = visibleTasks.filter((task) => {
@@ -355,6 +447,7 @@ export function Dashboard() {
     {
       label: "PREFERENCES",
       items: [
+        { name: "Profile", icon: UserIcon },
         { name: "Settings", icon: Settings },
         { name: "Help & Support", icon: CircleHelp },
       ],
@@ -516,28 +609,37 @@ export function Dashboard() {
         {/* User profile */}
         <div className="border-t border-[#E9EAF0] p-4">
           <div className="flex items-center gap-3">
-            <div
-              className="flex h-10 w-10 items-center justify-center
-              rounded-full bg-[#E8EAF2] text-sm font-semibold
-              text-[#5146A5]"
+            <button
+              onClick={() => {
+                setActiveNav("Profile");
+                setSidebarOpen(false);
+              }}
+              className="flex min-w-0 flex-1 items-center gap-3 text-left transition hover:opacity-85 cursor-pointer"
+              title="View profile"
             >
-              AA
-            </div>
+              <div
+                className="flex h-10 w-10 shrink-0 items-center justify-center
+                rounded-full bg-[#E8EAF2] text-sm font-semibold
+                text-[#5146A5]"
+              >
+                {userInitials}
+              </div>
 
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">
-                Asif Ahmad
-              </p>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-[#252A36]">
+                  {currentUserName}
+                </p>
 
-              <p className="text-xs text-[#98A2B3]">
-                Workspace owner
-              </p>
-            </div>
+                <p className="truncate text-xs text-[#98A2B3]">
+                  {userRoleLabel}
+                </p>
+              </div>
+            </button>
 
             <button
               onClick={handleLogout}
               title="Logout"
-              className="text-[#98A2B3] transition hover:text-[#DC626B]"
+              className="shrink-0 text-[#98A2B3] transition hover:text-[#DC626B]"
             >
               <LogOut size={18} />
             </button>
@@ -569,25 +671,151 @@ export function Dashboard() {
           </div>
 
           <div className="flex items-center gap-3 md:gap-5">
-            <div
-              className="hidden h-10 w-[250px] items-center gap-2
-              rounded-lg border border-[#E9EAF0] bg-[#F8FAFC]
-              px-3 md:flex"
-            >
-              <Search size={17} className="text-[#98A2B3]" />
-
-              <input
-                placeholder="Search anything..."
-                className="w-full bg-transparent text-sm outline-none
-                placeholder:text-[#98A2B3]"
-              />
-
-              <span
-                className="rounded border border-[#E9EAF0]
-                bg-white px-1.5 py-0.5 text-[10px] text-[#98A2B3]"
+            {/* Functional Global Search with Dropdown */}
+            <div ref={searchContainerRef} className="relative hidden md:block">
+              <div
+                className="flex h-10 w-[260px] items-center gap-2
+                rounded-lg border border-[#E9EAF0] bg-[#F8FAFC]
+                px-3 transition focus-within:border-[#5146A5] focus-within:bg-white"
               >
-                /
-              </span>
+                <Search size={17} className="shrink-0 text-[#98A2B3]" />
+
+                <input
+                  ref={searchInputRef}
+                  value={globalSearchQuery}
+                  onChange={(e) => {
+                    setGlobalSearchQuery(e.target.value);
+                    if (!isSearchOpen) setIsSearchOpen(true);
+                  }}
+                  onFocus={() => {
+                    if (globalSearchQuery.trim()) setIsSearchOpen(true);
+                  }}
+                  placeholder="Search workspace..."
+                  className="w-full bg-transparent text-sm outline-none
+                  placeholder:text-[#98A2B3]"
+                />
+
+                {globalSearchQuery ? (
+                  <button
+                    onClick={() => {
+                      setGlobalSearchQuery("");
+                      setIsSearchOpen(false);
+                    }}
+                    className="shrink-0 text-[#98A2B3] hover:text-[#252A36]"
+                  >
+                    <X size={14} />
+                  </button>
+                ) : (
+                  <span
+                    className="shrink-0 rounded border border-[#E9EAF0]
+                    bg-white px-1.5 py-0.5 text-[10px] text-[#98A2B3]"
+                  >
+                    /
+                  </span>
+                )}
+              </div>
+
+              {/* Quick Search Results Dropdown */}
+              {isSearchOpen && globalSearchQuery.trim() && (
+                <div className="absolute right-0 top-12 z-50 w-[360px] rounded-xl border border-[#E9EAF0] bg-white p-2 shadow-xl">
+                  {searchFilteredTasks.length === 0 &&
+                  searchFilteredProjects.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-[#667085]">
+                      No tasks or projects found in this workspace matching{" "}
+                      <span className="font-semibold text-[#252A36]">
+                        "{globalSearchQuery}"
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="max-h-[380px] space-y-3 overflow-y-auto p-1">
+                      {/* Tasks Results */}
+                      {searchFilteredTasks.length > 0 && (
+                        <div>
+                          <p className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#98A2B3]">
+                            Tasks ({searchFilteredTasks.length})
+                          </p>
+                          <div className="space-y-1">
+                            {searchFilteredTasks.map((task) => (
+                              <button
+                                key={task.id}
+                                onClick={() => {
+                                  setActiveNav("My Tasks");
+                                  setIsSearchOpen(false);
+                                  setGlobalSearchQuery("");
+                                }}
+                                className="flex w-full items-start justify-between gap-2 rounded-lg p-2 text-left transition hover:bg-[#F8FAFC]"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-xs font-semibold text-[#252A36]">
+                                    {task.title}
+                                  </p>
+                                  <p className="truncate text-[10px] text-[#98A2B3]">
+                                    {visibleProjects.find((p) => p.id === task.project)?.name || "Task"}
+                                  </p>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <span className="rounded bg-[#F1F3F9] px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#667085]">
+                                    {task.status}
+                                  </span>
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                                      task.priority.toLowerCase() === "high" ||
+                                      task.priority.toLowerCase() === "urgent"
+                                        ? "bg-[#FCEBED] text-[#C94F5A]"
+                                        : "bg-[#FFF4E5] text-[#B7791F]"
+                                    }`}
+                                  >
+                                    {task.priority}
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Projects Results */}
+                      {searchFilteredProjects.length > 0 && (
+                        <div className={searchFilteredTasks.length > 0 ? "border-t border-[#E9EAF0] pt-2" : ""}>
+                          <p className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#98A2B3]">
+                            Projects ({searchFilteredProjects.length})
+                          </p>
+                          <div className="space-y-1">
+                            {searchFilteredProjects.map((project) => {
+                              const projectTasks = visibleTasks.filter((t) => t.project === project.id);
+                              return (
+                                <button
+                                  key={project.id}
+                                  onClick={() => {
+                                    setActiveNav("Projects");
+                                    setIsSearchOpen(false);
+                                    setGlobalSearchQuery("");
+                                  }}
+                                  className="flex w-full items-center justify-between gap-2 rounded-lg p-2 text-left transition hover:bg-[#F8FAFC]"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <p className="truncate text-xs font-semibold text-[#252A36]">
+                                      {project.name}
+                                    </p>
+                                    {project.description && (
+                                      <p className="truncate text-[10px] text-[#98A2B3]">
+                                        {project.description}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 text-[10px] font-medium text-[#667085]">
+                                    {projectTasks.length} task{projectTasks.length !== 1 ? "s" : ""}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <button className="relative text-[#667085] hover:text-[#5146A5]">
@@ -600,19 +828,23 @@ export function Dashboard() {
 
             <div className="h-8 w-px bg-[#E9EAF0]" />
 
-            <button className="flex items-center gap-2">
+            {/* Dynamic Topbar Avatar & Profile Link */}
+            <button
+              onClick={() => setActiveNav("Profile")}
+              title="View profile"
+              className="flex items-center gap-2 cursor-pointer hover:opacity-85 transition"
+            >
               <div
                 className="flex h-9 w-9 items-center justify-center
                 rounded-full bg-[#E8EAF2] text-xs font-semibold
                 text-[#5146A5]"
               >
-                AA
+                {userInitials}
               </div>
 
-              <ChevronDown
-                size={15}
-                className="hidden text-[#667085] sm:block"
-              />
+              <span className="hidden text-xs font-semibold text-[#252A36] sm:inline">
+                {currentUserName}
+              </span>
             </button>
           </div>
         </header>
@@ -656,6 +888,7 @@ export function Dashboard() {
               tasks={visibleTasks}
               members={members}
               userRole={currentUserRole}
+              workspaceId={selectedWorkspaceId}
               workspaceName={currentWorkspace?.name}
               onOpenCreateProject={() => setIsCreateProjectOpen(true)}
               onOpenCreateTask={(projectId) => {
@@ -676,6 +909,13 @@ export function Dashboard() {
               onOpenAddMember={() => setIsInviteMemberOpen(true)}
               onMembersChanged={refreshMembers}
             />
+          ) : activeNav === "Profile" ? (
+            <ProfileView
+              currentUserId={currentUserId}
+              currentUserMember={currentUserMember}
+              workspaceName={currentWorkspace?.name}
+              currentUserRole={currentUserRole}
+            />
           ) : (
             <>
               {/* Welcome section */}
@@ -692,7 +932,7 @@ export function Dashboard() {
                 className="text-2xl font-bold tracking-tight
                 text-[#252A36] md:text-[28px]"
               >
-                {greeting}, Asif
+                {greeting}, {currentUserMember?.username || "there"}
               </h1>
 
               <p className="mt-2 text-sm text-[#667085]">
