@@ -39,6 +39,8 @@ import type { Project } from "../api/projects";
 import { getTasks, updateTask } from "../api/tasks";
 import type { Task, TaskStatus } from "../api/tasks";
 import { CreateTaskModal } from "../components/CreateTaskModal";
+import { TasksView } from "../components/tasks/TasksView";
+import { getCurrentUserId } from "../api/auth";
 
 export function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -61,6 +63,10 @@ export function Dashboard() {
   const [updatingTaskIds, setUpdatingTaskIds] = useState<Set<number>>(new Set());
   const [taskActionError, setTaskActionError] = useState<string | null>(null);
 
+  const currentUserId = getCurrentUserId();
+  const currentUserMember = members.find((m) => m.user_id === currentUserId);
+  const currentUserRole = currentUserMember?.role ?? null;
+
   const { logout } = useAuth();
   const navigate = useNavigate();
 
@@ -81,6 +87,18 @@ export function Dashboard() {
 
   function handleTaskCreated(newTask: Task) {
     setTasks((prev) => [newTask, ...prev.filter((t) => t.id !== newTask.id)]);
+    refreshTasks();
+  }
+
+  function handleTaskUpdated(updatedTask: Task) {
+    setTasks((prev) =>
+      prev.map((t) => (t.id === updatedTask.id ? updatedTask : t))
+    );
+    refreshTasks();
+  }
+
+  function handleTaskDeleted(deletedTaskId: number) {
+    setTasks((prev) => prev.filter((t) => t.id !== deletedTaskId));
     refreshTasks();
   }
 
@@ -572,7 +590,22 @@ export function Dashboard() {
             </div>
           )}
 
-          {/* Welcome section */}
+          {/* Main View Router based on activeNav */}
+          {activeNav === "My Tasks" ? (
+            <TasksView
+              tasks={tasks}
+              projects={visibleProjects}
+              members={members}
+              currentUserId={currentUserId}
+              userRole={currentUserRole}
+              workspaceName={currentWorkspace?.name}
+              onTaskUpdated={handleTaskUpdated}
+              onTaskDeleted={handleTaskDeleted}
+              onOpenCreateTask={() => setIsCreateTaskOpen(true)}
+            />
+          ) : (
+            <>
+              {/* Welcome section */}
           <section
             className="flex flex-col justify-between gap-4
             sm:flex-row sm:items-center"
@@ -971,6 +1004,8 @@ export function Dashboard() {
               </div>
             </div>
           </section>
+            </>
+          )}
 
           <footer
             className="border-t border-[#E9EAF0] pt-5
