@@ -12,6 +12,7 @@ interface CreateTaskModalProps {
   projects: Project[];
   members: WorkspaceMember[];
   workspaceName?: string;
+  initialProjectId?: number | "";
 }
 
 export function CreateTaskModal({
@@ -21,6 +22,7 @@ export function CreateTaskModal({
   projects,
   members,
   workspaceName,
+  initialProjectId,
 }: CreateTaskModalProps) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -45,13 +47,15 @@ export function CreateTaskModal({
       setError(null);
       setLoading(false);
 
-      if (projects.length > 0) {
+      if (initialProjectId && projects.some((p) => p.id === initialProjectId)) {
+        setProjectId(initialProjectId);
+      } else if (projects.length > 0) {
         setProjectId(projects[0].id);
       } else {
         setProjectId("");
       }
     }
-  }, [isOpen, projects]);
+  }, [isOpen, projects, initialProjectId]);
 
   if (!isOpen) return null;
 

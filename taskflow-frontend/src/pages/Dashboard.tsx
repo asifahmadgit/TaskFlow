@@ -40,6 +40,8 @@ import { getTasks, updateTask } from "../api/tasks";
 import type { Task, TaskStatus } from "../api/tasks";
 import { CreateTaskModal } from "../components/CreateTaskModal";
 import { TasksView } from "../components/tasks/TasksView";
+import { ProjectsView } from "../components/projects/ProjectsView";
+import { CreateProjectModal } from "../components/CreateProjectModal";
 import { getCurrentUserId } from "../api/auth";
 
 export function Dashboard() {
@@ -58,8 +60,10 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  // Stage 2: Task Modal and Status Update States
+  // Task & Project Modal States
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
+  const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
+  const [preselectedProjectId, setPreselectedProjectId] = useState<number | "">("");
   const [updatingTaskIds, setUpdatingTaskIds] = useState<Set<number>>(new Set());
   const [taskActionError, setTaskActionError] = useState<string | null>(null);
 
@@ -85,8 +89,30 @@ export function Dashboard() {
     }
   }
 
+  async function refreshProjects() {
+    try {
+      const projectData = await getProjects();
+      setProjects(projectData);
+    } catch (error) {
+      console.error("Failed to refresh projects:", error);
+    }
+  }
+
   function handleTaskCreated(newTask: Task) {
     setTasks((prev) => [newTask, ...prev.filter((t) => t.id !== newTask.id)]);
+    refreshTasks();
+  }
+
+  function handleProjectCreated(newProject: Project) {
+    setProjects((prev) => [newProject, ...prev]);
+    refreshProjects();
+  }
+
+  function handleProjectDeleted(deletedProjectId: number) {
+    setProjects((prev) => prev.filter((p) => p.id !== deletedProjectId));
+    // Cascade delete associated tasks in local state immediately
+    setTasks((prev) => prev.filter((t) => t.project !== deletedProjectId));
+    refreshProjects();
     refreshTasks();
   }
 
@@ -601,7 +627,25 @@ export function Dashboard() {
               workspaceName={currentWorkspace?.name}
               onTaskUpdated={handleTaskUpdated}
               onTaskDeleted={handleTaskDeleted}
-              onOpenCreateTask={() => setIsCreateTaskOpen(true)}
+              onOpenCreateTask={() => {
+                setPreselectedProjectId("");
+                setIsCreateTaskOpen(true);
+              }}
+            />
+          ) : activeNav === "Projects" ? (
+            <ProjectsView
+              projects={visibleProjects}
+              tasks={visibleTasks}
+              members={members}
+              userRole={currentUserRole}
+              workspaceName={currentWorkspace?.name}
+              onOpenCreateProject={() => setIsCreateProjectOpen(true)}
+              onOpenCreateTask={(projectId) => {
+                setPreselectedProjectId(projectId ?? "");
+                setIsCreateTaskOpen(true);
+              }}
+              onProjectDeleted={handleProjectDeleted}
+              onTaskUpdated={handleTaskUpdated}
             />
           ) : (
             <>
@@ -1018,10 +1062,22 @@ export function Dashboard() {
 
       <CreateTaskModal
         isOpen={isCreateTaskOpen}
-        onClose={() => setIsCreateTaskOpen(false)}
+        onClose={() => {
+          setIsCreateTaskOpen(false);
+          setPreselectedProjectId("");
+        }}
         onTaskCreated={handleTaskCreated}
         projects={visibleProjects}
         members={members}
+        workspaceName={currentWorkspace?.name}
+        initialProjectId={preselectedProjectId}
+      />
+
+      <CreateProjectModal
+        isOpen={isCreateProjectOpen}
+        onClose={() => setIsCreateProjectOpen(false)}
+        onProjectCreated={handleProjectCreated}
+        workspaceId={selectedWorkspaceId}
         workspaceName={currentWorkspace?.name}
       />
     </div>
